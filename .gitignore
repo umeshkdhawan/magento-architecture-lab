@@ -1,0 +1,28 @@
+.env
+.env.*
+
+# Magento generated/runtime files
+src/var/
+src/generated/
+src/pub/static/
+src/pub/media/
+src/app/etc/env.php
+src/vendor/
+
+db-data/
+*.log
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+
+# Magento standard project files recreated using composer create-project
+src/*
+!src/app/
+src/app/*
+!src/app/code/
+src/app/code/*
+!src/app/code/BusinessApplications/
+src/app/code/BusinessApplications/*
+!src/app/code/BusinessApplications/IntegrationHub/

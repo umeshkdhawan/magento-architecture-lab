@@ -1,0 +1,12 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:framework-message-queue:etc/consumer.xsd">
+
+    <consumer
+        name="businessapplications.erp.order.export"
+        queue="businessapplications.erp.order.export"
+        connection="amqp"
+        handler="BusinessApplications\IntegrationHub\Model\Queue\OrderExportConsumer::process"
+    />
+
+</config>

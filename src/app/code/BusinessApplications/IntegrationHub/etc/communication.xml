@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:framework:Communication/etc/communication.xsd">
+
+    <topic name="businessapplications.erp.order.export" request="string">
+        <handler
+            name="businessapplications.erp.order.export.handler"
+            type="BusinessApplications\IntegrationHub\Model\Queue\OrderExportConsumer"
+            method="process"
+        />
+    </topic>
+
+    <topic name="businessapplications.erp.order.export.failed" request="string"/>
+
+</config>

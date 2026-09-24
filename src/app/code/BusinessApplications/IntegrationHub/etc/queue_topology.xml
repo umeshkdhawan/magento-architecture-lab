@@ -1,0 +1,22 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:framework-message-queue:etc/topology.xsd">
+
+    <exchange name="magento" type="topic" connection="amqp">
+        <binding
+            id="businessapplicationsErpOrderExport"
+            topic="businessapplications.erp.order.export"
+            destinationType="queue"
+            destination="businessapplications.erp.order.export"
+        />
+
+        <binding
+            id="businessapplicationsErpOrderExportFailed"
+            topic="businessapplications.erp.order.export.failed"
+            destinationType="queue"
+            destination="businessapplications.erp.order.export.dlq"
+        />
+
+    </exchange>
+
+</config>
