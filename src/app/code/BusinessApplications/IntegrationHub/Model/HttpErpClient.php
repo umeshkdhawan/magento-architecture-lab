@@ -23,6 +23,10 @@ class HttpErpClient implements ErpClientInterface
         ], JSON_THROW_ON_ERROR);
 
         $this->curl->addHeader('Content-Type', 'application/json');
+        $this->curl->addHeader(
+            'Idempotency-Key',
+            sprintf('magento-order-%d', $orderId)
+        );
         $this->curl->post(self::ERP_URL, $payload);
 
         $status = $this->curl->getStatus();

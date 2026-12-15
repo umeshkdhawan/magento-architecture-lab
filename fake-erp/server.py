@@ -1,6 +1,9 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 
+# Lab-only in-memory idempotency store
+processed_requests = {}
+request_attempts = {}
 
 class Handler(BaseHTTPRequestHandler):
 
@@ -10,15 +13,65 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
-        # Simulate ERP outage
+        content_length = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(content_length)
+
+        request = json.loads(body)
+        order_id = request.get("order_id")
+
+        idempotency_key = self.headers.get("Idempotency-Key")
+
+        # Duplicate request: do NOT create the order again
+        if idempotency_key in processed_requests:
+            response = {
+                "success": True,
+                "duplicate": True,
+                "message": f"Order {order_id} already processed"
+            }
+
+            print(f"DUPLICATE ignored: {idempotency_key}")
+
+            self.send_json(200, response)
+            return
+
+        # Lab-only configurable failure simulation
+        order_number = int(order_id)
+
+        attempts = request_attempts.get(idempotency_key, 0) + 1
+        request_attempts[idempotency_key] = attempts
+
+        always_fail = 50300 <= order_number <= 50399
+        temporary_fail = (
+            50400 <= order_number <= 50499
+            and attempts <= 2
+        )
+
+        if always_fail or temporary_fail:
+            print(f"SIMULATED_503: order={order_id}, attempt={attempts}")
+
+            self.send_json(503, {
+                "success": False,
+                "message": "ERP temporarily unavailable"
+            })
+            return
+
+        # Simulate successful ERP order creation
+        processed_requests[idempotency_key] = order_id
+
         response = {
-            "success": False,
-            "message": "ERP temporarily unavailable"
+            "success": True,
+            "duplicate": False,
+            "message": f"ERP order created for Magento order {order_id}"
         }
 
+        print(f"CREATED: {idempotency_key}")
+
+        self.send_json(201, response)
+
+    def send_json(self, status, response):
         data = json.dumps(response).encode()
 
-        self.send_response(503)
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()

@@ -94,6 +94,8 @@ services:
       - "8090:8080"
     networks:
       - magento
+    environment:
+      PYTHONUNBUFFERED: "1"
 
 networks:
   magento:

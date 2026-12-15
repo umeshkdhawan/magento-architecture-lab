@@ -6,6 +6,10 @@
         <connection name="amqp" exchange="magento"/>
     </publisher>
 
+    <publisher topic="businessapplications.erp.order.export.retry">
+        <connection name="amqp" exchange="magento"/>
+    </publisher>
+
     <publisher topic="businessapplications.erp.order.export.failed">
         <connection name="amqp" exchange="magento"/>
     </publisher>

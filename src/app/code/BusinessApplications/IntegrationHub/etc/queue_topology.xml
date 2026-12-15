@@ -11,6 +11,13 @@
         />
 
         <binding
+            id="businessapplicationsErpOrderExportRetry"
+            topic="businessapplications.erp.order.export.retry"
+            destinationType="queue"
+            destination="businessapplications.erp.order.export.retry"
+        />
+        
+        <binding
             id="businessapplicationsErpOrderExportFailed"
             topic="businessapplications.erp.order.export.failed"
             destinationType="queue"

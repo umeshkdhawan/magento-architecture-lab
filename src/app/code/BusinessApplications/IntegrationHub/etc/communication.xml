@@ -10,6 +10,8 @@
         />
     </topic>
 
-    <topic name="businessapplications.erp.order.export.failed" request="string"/>
+    <topic name="businessapplications.erp.order.export.retry" request="string"/>
 
+    <topic name="businessapplications.erp.order.export.failed" request="string"/> 
+    
 </config>

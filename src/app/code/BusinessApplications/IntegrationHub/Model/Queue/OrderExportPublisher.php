@@ -16,9 +16,14 @@ class OrderExportPublisher
 
     public function publish(int $orderId): void
     {
+        $message = json_encode([
+            'order_id' => $orderId,
+            'retry_count' => 0,
+        ], JSON_THROW_ON_ERROR);
+
         $this->publisher->publish(
             self::TOPIC,
-            (string)$orderId
+            $message
         );
     }
 }
