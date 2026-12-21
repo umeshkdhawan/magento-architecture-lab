@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:framework:Event/etc/events.xsd">
+
+    <event name="sales_order_save_before">
+        <observer name="integration_hub_detect_new_order"
+                  instance="BusinessApplications\IntegrationHub\Observer\DetectNewOrder"/>
+    </event>
+
+    <event name="sales_order_save_after">
+        <observer name="integration_hub_persist_outbox"
+                  instance="BusinessApplications\IntegrationHub\Observer\PersistOrderOutbox"/>
+    </event>
+
+</config>

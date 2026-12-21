@@ -16,8 +16,18 @@
                 <item name="integration_erp_queue_order" xsi:type="object">
                     BusinessApplications\IntegrationHub\Console\Command\QueueOrderCommand
                 </item>
+                <item name="integration_erp_outbox_publish" xsi:type="object">
+                    BusinessApplications\IntegrationHub\Console\Command\PublishOutboxCommand
+                </item>
             </argument>
         </arguments>
     </type>
     
+    <!--type name="Magento\Sales\Api\OrderManagementInterface">
+        <plugin
+            name="businessapplications_erp_order_placement"
+            type="BusinessApplications\IntegrationHub\Plugin\OrderPlacementPlugin"
+            sortOrder="10"
+        />
+    </type-->
 </config>

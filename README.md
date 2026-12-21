@@ -413,42 +413,218 @@ queue_consumer.xml
 
 ---
 
-# Failure Handling Learned
+# Retry, Dead Letter Queue and Idempotency
 
-The Fake ERP 503 scenario was used to understand:
+The Fake ERP HTTP 503 scenario was used to study ACK/NACK, requeue,
+transient failures and message loss when failure handling is absent.
 
-- Ready messages
-- Unacked messages
-- ACK
-- Reject / NACK
-- Requeue
-- Consumer failure
-- Message loss without DLQ
-- Retry/backoff requirements
-- Dead Letter Queue requirements
+The lab implements application-level retry routing with RabbitMQ TTL and
+dead-letter routing back to the main queue. After the configured retry
+limit, failed messages are routed to the DLQ for investigation.
 
-A simple application-level retry implementation was created for learning.
+```text
+businessapplications.erp.order.export
+businessapplications.erp.order.export.retry
+businessapplications.erp.order.export.dlq
+```
 
-It is NOT the final production architecture.
+The HTTP ERP client sends an `Idempotency-Key` header using the Magento
+order ID (for example, `magento-order-8`). The Fake ERP recognizes repeated
+keys and avoids creating duplicate orders within its running process.
+Its in-memory idempotency store is a learning implementation, not durable
+production storage.
+
+---
+
+# Transactional Outbox Pattern
+
+The order integration now separates storefront order placement from broker
+availability. An outbox record captures the order export intent in MySQL;
+a separate relay publishes pending records to RabbitMQ.
+
+```mermaid
+flowchart TD
+    A[Magento order placement] --> B[MySQL order and outbox persistence]
+    B --> C[Pending outbox record]
+    C --> D[Outbox relay / Magento cron]
+    D --> E[RabbitMQ main queue]
+    D -->|Publish error| C
+    E --> F[Order export consumer]
+    F --> G[HTTP ERP client]
+    G --> H[Fake ERP]
+    F -->|Retryable failure| I[Retry queue]
+    I -->|TTL / dead-letter routing| E
+    F -->|Retry limit reached| J[DLQ]
+```
+
+## Implementation components
+
+Within `BusinessApplications/IntegrationHub`:
+
+- `etc/db_schema.xml`: outbox table definition.
+- `etc/events.xml`, `Observer/`, `Plugin/`: order lifecycle integration.
+- `Model/Outbox/`: outbox persistence and relay logic.
+- `Console/Command/PublishOutboxCommand.php`: manual relay command.
+- `Cron/`, `etc/crontab.xml`: scheduled relay execution.
+- `etc/di.xml`: dependency injection configuration.
+
+The outbox table is `integration_erp_outbox` and contains:
+
+| Column | Purpose |
+| --- | --- |
+| `entity_id` | Outbox record identifier |
+| `order_id` | Magento order identifier |
+| `status` | `pending` or `published` |
+| `attempts` | Number of relay publication attempts |
+| `last_error` | Most recent publication error |
+| `created_at` | Record creation time |
+| `updated_at` | Last update time |
+
+A failed publication leaves the record pending and records the error.
+A successful publication changes its status to published and clears the error.
+Published means the relay completed publication, not that ERP processing
+has completed. Broker publisher confirms and atomic rollback behavior require
+separate verification before claiming production-grade delivery guarantees.
+
+## Manual relay and outage recovery test
+
+Run `setup:upgrade` after installing the updated module to create the table.
+For an isolated manual test, temporarily disable automated cron execution
+and ensure no consumer is running. Place a new storefront order and inspect
+its pending outbox record:
+
+```bash
+docker compose exec db sh -c '
+mysql -u magento -p"$MYSQL_PASSWORD" magento \
+-e "SELECT * FROM integration_erp_outbox ORDER BY entity_id DESC LIMIT 3;"
+'
+```
+
+Stop RabbitMQ and execute the relay:
+
+```bash
+docker compose stop rabbitmq
+docker compose exec php php bin/magento integration:erp:outbox:publish
+```
+
+Verify that the record remains pending, attempts increases and last_error
+contains the connection failure. Restore RabbitMQ:
+
+```bash
+docker compose start rabbitmq
+docker compose exec rabbitmq rabbitmq-diagnostics -q check_running
+```
+
+Wait until the diagnostic succeeds before running the relay again:
+
+```bash
+docker compose exec php php bin/magento integration:erp:outbox:publish
+```
+
+Verify that the record is published, then run the consumer (assuming a
+message is ready):
+
+```bash
+docker compose exec php php bin/magento \
+  queue:consumers:start businessapplications.erp.order.export --max-messages=1
+```
+
+Inspect the ERP logs and queue state:
+
+```bash
+docker compose logs --tail=20 fake-erp
+docker compose exec rabbitmq rabbitmqctl list_queues \
+  name messages_ready messages_unacknowledged consumers
+```
+
+Restore any automated scheduling disabled for the manual test.
+
+---
+
+# Automated End-to-End Integration
+
+## 1. Configure Magento consumer runner
+
+Merge the following top-level entry into local `src/app/etc/env.php`.
+Do not replace the existing configuration or commit this file.
+
+```php
+'cron_consumers_runner' => [
+    'cron_run' => true,
+    'max_messages' => 100,
+    'consumers' => [
+        'businessapplications.erp.order.export'
+    ]
+],
+```
+
+This lab restricts the cron consumer runner to the custom ERP consumer.
+Other Magento consumers may be required in a production environment.
+
+## 2. Configure host cron (WSL / Ubuntu)
+
+Ensure the Linux cron service is running:
+
+```bash
+sudo service cron status
+crontab -e
+```
+
+Add a per-minute entry, replacing `/home/<user>` with your actual Linux
+home directory and adjusting the project path if needed:
+
+```cron
+* * * * * cd /home/<user>/projects/magento-lab && docker compose exec -T php php bin/magento cron:run --group=default >> /home/<user>/magento-cron.log 2>&1
+* * * * * cd /home/<user>/projects/magento-lab && docker compose exec -T php php bin/magento cron:run --group=consumers >> /home/<user>/magento-cron.log 2>&1
+```
+
+The default group runs the outbox relay; the consumers group runs Magento's
+consumer runner. Alternatively, a single cron entry invoking `cron:run`
+without a group processes all configured groups. Use one approach, not both.
+WSL and Docker must be running for host cron to execute successfully.
+
+## 3. Validate automation
+
+Place a storefront order without manually invoking the relay or consumer.
+Allow time for Magento cron to schedule and execute its jobs. Inspect the
+outbox table, RabbitMQ queue state and Fake ERP logs using the commands above.
+
+Check successful outbox cron executions:
+
+```bash
+docker compose exec db sh -c '
+mysql -u magento -p"$MYSQL_PASSWORD" magento \
+-e "SELECT schedule_id, status, scheduled_at, executed_at
+FROM cron_schedule
+WHERE job_code = '\''businessapplications_erp_outbox_publish'\''
+AND status = '\''success'\''
+ORDER BY schedule_id DESC LIMIT 5;"
+'
+```
+
+## Validated lab results
+
+| Scenario | Observed result |
+| --- | --- |
+| Order placement | Order 8 persisted as pending, attempts 0 |
+| RabbitMQ unavailable | Order 8 remained pending, attempts 1, connection error recorded |
+| RabbitMQ restored | Order 8 published, attempts 2, error cleared |
+| Consumer execution | ERP created order 8, HTTP 201; queues emptied |
+| Automated outbox relay | Order 12 moved from pending to published without manual relay invocation |
+| Automated consumer | ERP logs showed orders 9–12 created with HTTP 201; main, retry and DLQ queues were empty |
 
 ---
 
 # Next Architecture Stages
 
-The next exercises are:
-
-1. Broker-oriented retry/backoff architecture
-2. Retry queues
-3. Dead Letter Queue (DLQ)
-4. Transient vs permanent failure handling
-5. Idempotency
-6. Duplicate-message protection
-7. Consumer crash/redelivery scenarios
-8. Correlation IDs and structured logging
-9. Queue-depth / DLQ monitoring
-10. Multiple consumer scaling
-11. Security and resilience
-12. Magento → Middleware → ERP architecture
+1. Production-grade outbox reliability: transaction rollback verification,
+   concurrent relay protection, publisher confirms and duplicate-safe delivery.
+2. Durable ERP idempotency and transient vs permanent failure classification.
+3. Correlation IDs and structured logging.
+4. Queue-depth, outbox backlog and DLQ monitoring and alerting.
+5. Multiple consumer scaling, backpressure and throughput.
+6. Security and resilience.
+7. Magento → Middleware → ERP architecture.
 
 ---
 

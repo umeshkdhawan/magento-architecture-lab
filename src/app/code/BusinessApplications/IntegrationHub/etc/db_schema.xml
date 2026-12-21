@@ -1,0 +1,53 @@
+<?xml version="1.0"?>
+<schema xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:framework:Setup/Declaration/Schema/etc/schema.xsd">
+
+    <table name="integration_erp_outbox"
+           resource="sales"
+           engine="innodb"
+           comment="ERP Integration Outbox">
+
+        <column xsi:type="int" name="entity_id"
+                unsigned="true" nullable="false"
+                identity="true" comment="Outbox ID"/>
+
+        <column xsi:type="int" name="order_id"
+                unsigned="true" nullable="false"
+                comment="Order Entity ID"/>
+
+        <column xsi:type="varchar" name="status"
+                length="20" nullable="false"
+                default="pending" comment="Publishing Status"/>
+
+        <column xsi:type="int" name="attempts"
+                unsigned="true" nullable="false"
+                default="0" comment="Publishing Attempts"/>
+
+        <column xsi:type="text" name="last_error"
+                nullable="true" comment="Last Publishing Error"/>
+
+        <column xsi:type="timestamp" name="created_at"
+                nullable="false" default="CURRENT_TIMESTAMP"
+                on_update="false" comment="Created At"/>
+
+        <column xsi:type="timestamp" name="updated_at"
+                nullable="false" default="CURRENT_TIMESTAMP"
+                on_update="true" comment="Updated At"/>
+
+        <constraint xsi:type="primary" referenceId="PRIMARY">
+            <column name="entity_id"/>
+        </constraint>
+
+        <constraint xsi:type="unique"
+                    referenceId="INTEGRATION_ERP_OUTBOX_ORDER_ID">
+            <column name="order_id"/>
+        </constraint>
+
+        <index referenceId="INTEGRATION_ERP_OUTBOX_STATUS_ENTITY_ID"
+               indexType="btree">
+            <column name="status"/>
+            <column name="entity_id"/>
+        </index>
+
+    </table>
+</schema>
