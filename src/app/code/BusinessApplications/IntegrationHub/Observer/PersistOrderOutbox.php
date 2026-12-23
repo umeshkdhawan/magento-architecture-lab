@@ -28,6 +28,7 @@ class PersistOrderOutbox implements ObserverInterface
             $this->orderResource->getTable('integration_erp_outbox'),
             [
                 'order_id' => (int) $order->getEntityId(),
+                'correlation_id' => bin2hex(random_bytes(16)),
                 'status' => 'pending',
                 'attempts' => 0
             ],

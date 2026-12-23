@@ -7,6 +7,7 @@ namespace BusinessApplications\IntegrationHub\Model\Queue;
 use BusinessApplications\IntegrationHub\Api\ErpClientInterface;
 use Magento\Framework\MessageQueue\PublisherInterface;
 use Throwable;
+use Psr\Log\LoggerInterface;
 
 class OrderExportConsumer
 {
@@ -16,7 +17,8 @@ class OrderExportConsumer
 
     public function __construct(
         private readonly ErpClientInterface $erpClient,
-        private readonly PublisherInterface $publisher
+        private readonly PublisherInterface $publisher,
+        private readonly LoggerInterface $logger
     ) {}
 
     public function process(string $message): void
@@ -41,6 +43,21 @@ class OrderExportConsumer
 
         $orderId = (int) $data['order_id'];
         $retryCount = (int) ($data['retry_count'] ?? 0);
+        $correlationId = $data['correlation_id']
+            ?? bin2hex(random_bytes(16));
+
+        $data['correlation_id'] = $correlationId;
+
+        $context = [
+            'order_id' => $orderId,
+            'correlation_id' => $correlationId,
+            'retry_count' => $retryCount
+        ];
+
+        $this->logger->info(
+            'ERP order processing started',
+            $context
+        );
 
         echo sprintf(
             "[CONSUMER] pid=%d order=%d retry=%d time=%s\n",
@@ -57,7 +74,16 @@ class OrderExportConsumer
         );
 
         try {
-            $result = $this->erpClient->sendOrder($orderId);
+            $result = $this->erpClient->sendOrder(
+                $orderId,
+                $correlationId
+            );
+
+            $this->logger->info(
+                'ERP order processing successful',
+                $context
+            );
+
             echo sprintf(
                 "[ERP_SUCCESS] order=%d response=%s\n",
                 $orderId,
@@ -71,6 +97,14 @@ class OrderExportConsumer
 
             echo $result . PHP_EOL;
         } catch (Throwable $exception) {
+
+            $this->logger->error(
+                'ERP order processing failed',
+                $context + [
+                    'exception' => $exception
+                ]
+            );
+
             echo sprintf(
                 "ERP call failed: %s\n",
                 $exception->getMessage()
@@ -82,6 +116,13 @@ class OrderExportConsumer
                 $this->publisher->publish(
                     self::RETRY_TOPIC,
                     json_encode($data, JSON_THROW_ON_ERROR)
+                );
+
+                $this->logger->warning(
+                    'ERP order scheduled for retry',
+                    array_merge($context, [
+                        'retry_count' => $data['retry_count']
+                    ])
                 );
 
                 echo sprintf(
@@ -99,6 +140,11 @@ class OrderExportConsumer
             $this->publisher->publish(
                 self::DLQ_TOPIC,
                 json_encode($data, JSON_THROW_ON_ERROR)
+            );
+
+            $this->logger->error(
+                'ERP order moved to DLQ',
+                $context
             );
 
             echo sprintf(

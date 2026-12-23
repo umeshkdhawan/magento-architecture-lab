@@ -16,8 +16,10 @@ class HttpErpClient implements ErpClientInterface
         private readonly Curl $curl
     ) {}
 
-    public function sendOrder(int $orderId): string
-    {
+    public function sendOrder(
+        int $orderId,
+        ?string $correlationId = null
+    ): string {
         $payload = json_encode([
             'order_id' => $orderId,
         ], JSON_THROW_ON_ERROR);
@@ -26,6 +28,10 @@ class HttpErpClient implements ErpClientInterface
         $this->curl->addHeader(
             'Idempotency-Key',
             sprintf('magento-order-%d', $orderId)
+        );
+        $this->curl->addHeader(
+            'X-Correlation-ID',
+            $correlationId ?? bin2hex(random_bytes(16))
         );
         $this->curl->post(self::ERP_URL, $payload);
 

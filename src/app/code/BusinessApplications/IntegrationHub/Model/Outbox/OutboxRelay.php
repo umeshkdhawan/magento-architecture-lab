@@ -54,8 +54,19 @@ class OutboxRelay
             $where = ['entity_id = ?' => (int) $record['entity_id']];
 
             try {
+                $correlationId = $record['correlation_id']
+                    ?: bin2hex(random_bytes(16));
+
+                if (empty($record['correlation_id'])) {
+                    $connection->update(
+                        $table,
+                        ['correlation_id' => $correlationId],
+                        $where
+                    );
+                }
                 $this->publisher->publish(
-                    (int) $record['order_id']
+                    (int) $record['order_id'],
+                    $correlationId
                 );
             } catch (\Exception $exception) {
                 $connection->update(
@@ -71,6 +82,7 @@ class OutboxRelay
                     'ERP outbox publishing failed',
                     [
                         'order_id' => $record['order_id'],
+                        'correlation_id' => $correlationId,
                         'exception' => $exception
                     ]
                 );
@@ -86,6 +98,15 @@ class OutboxRelay
                     'last_error' => null
                 ],
                 $where
+            );
+
+            $this->logger->info(
+                'ERP outbox message published',
+                [
+                    'order_id' => $record['order_id'],
+                    'correlation_id' => $correlationId,
+                    'attempts' => $attempts
+                ]
             );
         }
     }

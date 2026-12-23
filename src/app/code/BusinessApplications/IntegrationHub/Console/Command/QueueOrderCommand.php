@@ -35,7 +35,16 @@ class QueueOrderCommand extends Command
     ): int {
         $orderId = (int)$input->getArgument('order_id');
 
-        $this->publisher->publish($orderId);
+        $correlationId = bin2hex(random_bytes(16));
+
+        $this->publisher->publish(
+            $orderId,
+            $correlationId
+        );
+
+        $output->writeln(
+            sprintf('Correlation ID: %s', $correlationId)
+        );
 
         $output->writeln(
             sprintf('Order %d queued for ERP export.', $orderId)

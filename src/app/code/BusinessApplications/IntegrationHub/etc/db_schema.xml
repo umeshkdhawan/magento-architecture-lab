@@ -15,6 +15,10 @@
                 unsigned="true" nullable="false"
                 comment="Order Entity ID"/>
 
+        <column xsi:type="varchar" name="correlation_id"
+                length="64" nullable="true"
+                comment="End-to-End Correlation ID"/>
+
         <column xsi:type="varchar" name="status"
                 length="20" nullable="false"
                 default="pending" comment="Publishing Status"/>

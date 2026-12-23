@@ -41,8 +41,10 @@ magento-lab/
 │   │   └── conf.d/magento.ini
 │   ├── nginx/
 │   │   └── default.conf
-│   └── mysql/
-│       └── my.cnf
+│   ├── mysql/
+│   │   └── my.cnf
+│   └── rabbitmq/
+│       └── configure.sh
 │
 ├── fake-erp/
 │   └── server.py
@@ -299,6 +301,37 @@ docker compose exec php php bin/magento setup:upgrade
 docker compose exec php php bin/magento cache:flush
 ```
 
+### Configure RabbitMQ retry policy
+
+After Magento has created the message queues, execute:
+
+```bash
+./docker/rabbitmq/configure.sh
+```
+
+The script configures:
+
+- Retry queue message TTL: 10 seconds.
+- Dead-letter exchange: `magento`.
+- Dead-letter routing key: `businessapplications.erp.order.export`.
+
+The retry policy returns expired retry messages to the main queue.
+RabbitMQ policies persist in the RabbitMQ data volume. Reapply the script
+when recreating the environment or restoring RabbitMQ without its existing
+data volume.
+
+Verify the effective queue configuration:
+
+```bash
+docker compose exec rabbitmq rabbitmqctl list_queues \
+  name arguments policy effective_policy_definition messages_ready \
+  | grep businessapplications
+```
+
+The configured delay is a fixed retry interval, not exponential backoff.
+The earlier TTL malfunction was resolved in the lab, but its precise root
+cause was not confirmed.
+
 ---
 
 # IntegrationHub Module
@@ -474,6 +507,7 @@ The outbox table is `integration_erp_outbox` and contains:
 | --- | --- |
 | `entity_id` | Outbox record identifier |
 | `order_id` | Magento order identifier |
+| `correlation_id` | Identifier used to trace the integration flow across systems |
 | `status` | `pending` or `published` |
 | `attempts` | Number of relay publication attempts |
 | `last_error` | Most recent publication error |
@@ -615,12 +649,113 @@ ORDER BY schedule_id DESC LIMIT 5;"
 
 ---
 
+# Correlation IDs and Structured Logging
+
+The integration propagates a common correlation ID across the order export lifecycle.
+
+```mermaid
+flowchart TD
+    A[Magento order placement] --> B[Transactional outbox]
+    B --> C[Outbox relay]
+    C --> D[RabbitMQ main queue]
+    D --> E[Order export consumer]
+    E --> F[HTTP ERP client]
+    F --> G[Fake ERP]
+    E -->|Transient failure| H[Retry queue]
+    H -->|TTL / DLX| D
+    E -->|Retries exhausted| I[DLQ]
+```
+
+The same correlation ID is preserved across these stages.
+
+## Implementation
+
+- A correlation ID is generated and persisted with the outbox record.
+- The outbox relay includes it in the RabbitMQ message payload.
+- The consumer includes it in structured log context.
+- The HTTP ERP client propagates it through the `X-Correlation-ID` header.
+- The Fake ERP includes it in its logs.
+- Retry and DLQ messages preserve the original correlation ID.
+- Legacy messages without a correlation ID receive one during consumer processing.
+
+## Correlation ID vs Idempotency Key
+
+| Attribute | Purpose |
+| --- | --- |
+| Correlation ID | Trace a business operation across distributed systems |
+| Idempotency key | Prevent duplicate business operations |
+| RabbitMQ message ID | Identify an individual broker message |
+| Order ID | Identify the Magento business entity |
+
+A correlation ID remains consistent throughout the integration flow. It does
+not itself provide idempotency.
+
+## Failure simulation
+
+The Fake ERP supports the following lab-only failure scenarios:
+
+| Order ID range | Behaviour |
+| --- | --- |
+| 50300–50399 | Always returns HTTP 503 |
+| 50400–50499 | Returns HTTP 503 for the first two attempts, then succeeds |
+| Other order IDs | Normal successful processing, subject to idempotency |
+
+The consumer allows three retries after the initial attempt, resulting in a
+maximum of four processing attempts.
+
+## Inspect integration logs
+
+Magento structured logs:
+
+```bash
+docker compose exec php sh -c \
+  'grep correlation_id var/log/system.log | tail -n 30'
+```
+
+Fake ERP logs:
+
+```bash
+docker compose logs --tail=100 fake-erp
+```
+
+RabbitMQ queue state:
+
+```bash
+docker compose exec rabbitmq rabbitmqctl list_queues \
+  name messages_ready messages_unacknowledged consumers \
+  | grep businessapplications
+```
+
+## Validated lab results
+
+| Scenario | Observed result |
+| --- | --- |
+| End-to-end correlation | Order 13 retained the same correlation ID across outbox, consumer and ERP |
+| Temporary ERP failure | Order 50423 succeeded on the third processing attempt |
+| Persistent ERP failure | Order 50323 failed all four processing attempts and moved to DLQ |
+| Retry correlation | Original correlation ID preserved across retries |
+| DLQ correlation | Original correlation ID and failure reason preserved in DLQ payload |
+| Retry delay | Approximately 10 seconds, plus processing and scheduling overhead |
+
+## Production considerations
+
+- Centralized log aggregation using platforms such as ELK, Splunk or New Relic.
+- Distributed tracing using OpenTelemetry.
+- Durable ERP idempotency storage.
+- Failure classification and exponential backoff with jitter.
+- Queue backlog monitoring and DLQ alerting.
+- Sensitive information must not be exposed in integration logs.
+
+Correlation IDs provide log correlation but do not replace full distributed tracing.
+
+---
+
 # Next Architecture Stages
 
 1. Production-grade outbox reliability: transaction rollback verification,
    concurrent relay protection, publisher confirms and duplicate-safe delivery.
 2. Durable ERP idempotency and transient vs permanent failure classification.
-3. Correlation IDs and structured logging.
+3. ~~Correlation IDs and structured logging.~~ Completed.
 4. Queue-depth, outbox backlog and DLQ monitoring and alerting.
 5. Multiple consumer scaling, backpressure and throughput.
 6. Security and resilience.

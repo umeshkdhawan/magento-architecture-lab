@@ -20,6 +20,9 @@ class Handler(BaseHTTPRequestHandler):
         order_id = request.get("order_id")
 
         idempotency_key = self.headers.get("Idempotency-Key")
+        correlation_id = self.headers.get(
+            "X-Correlation-ID", "missing"
+        )
 
         # Duplicate request: do NOT create the order again
         if idempotency_key in processed_requests:
@@ -29,7 +32,11 @@ class Handler(BaseHTTPRequestHandler):
                 "message": f"Order {order_id} already processed"
             }
 
-            print(f"DUPLICATE ignored: {idempotency_key}")
+            print(
+                f"DUPLICATE ignored: {idempotency_key} "
+                f"correlation_id={correlation_id}",
+                flush=True
+            )
 
             self.send_json(200, response)
             return
@@ -47,7 +54,12 @@ class Handler(BaseHTTPRequestHandler):
         )
 
         if always_fail or temporary_fail:
-            print(f"SIMULATED_503: order={order_id}, attempt={attempts}")
+            print(
+                f"SIMULATED_503: order={order_id}, "
+                f"attempt={attempts} "
+                f"correlation_id={correlation_id}",
+                flush=True
+            )
 
             self.send_json(503, {
                 "success": False,
@@ -64,7 +76,11 @@ class Handler(BaseHTTPRequestHandler):
             "message": f"ERP order created for Magento order {order_id}"
         }
 
-        print(f"CREATED: {idempotency_key}")
+        print(
+            f"CREATED: {idempotency_key} "
+            f"correlation_id={correlation_id}",
+            flush=True
+        )
 
         self.send_json(201, response)
 
